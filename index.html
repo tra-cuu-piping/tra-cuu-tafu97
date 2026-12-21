@@ -8,34 +8,48 @@ h1{font-size:18px;margin:0 0 14px;color:#107c41}
 input,button{font:inherit;font-size:16px;width:100%;box-sizing:border-box;padding:10px;margin-top:8px;border-radius:6px;border:1px solid #bbb}
 button{background:#107c41;color:#fff;border:0;font-weight:700;cursor:pointer}
 #m{min-height:20px;margin-top:10px;color:#c00000;font-size:13px}
+label{display:block;margin-top:8px;font-size:13px;color:#555}label input{width:auto;margin:0 6px 0 0}
+#copy{background:#555;display:none}
 </style></head><body>
-<form id="f" autocomplete="off"><h1>Nhập mật khẩu</h1><input id="p" type="password" placeholder="Mật khẩu" required autofocus><button id="b">Mở</button><div id="m"></div></form>
+<form id="f" autocomplete="off"><h1>Nhập mật khẩu</h1><input id="p" type="password" placeholder="Mật khẩu" required autofocus autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false"><label><input type="checkbox" id="show">Hiện mật khẩu</label><button id="b">Mở</button><div id="m"></div><button type="button" id="copy">Sao chép địa chỉ trang</button></form>
 <script>
 (function(){
 var SALT='F21Ix7gY2LTsPL3QOzoWiw==',ITER=600000,f=document.getElementById('f'),m=document.getElementById('m'),b=document.getElementById('b');
 function b64(s){var x=atob(s),u=new Uint8Array(x.length);for(var i=0;i<x.length;i++)u[i]=x.charCodeAt(i);return u;}
 function db(){return new Promise(function(ok,no){var r=indexedDB.open('k',1);r.onupgradeneeded=function(){r.result.createObjectStore('k');};r.onsuccess=function(){ok(r.result);};r.onerror=no;});}
 function put(v){return db().then(function(d){return new Promise(function(ok,no){var t=d.transaction('k','readwrite');t.objectStore('k').put(v,'key');t.oncomplete=ok;t.onerror=no;});});}
-if(!window.crypto||!crypto.subtle||!navigator.serviceWorker){m.textContent='Trình duyệt này không mở được (cần https và không dùng chế độ ẩn danh chặn service worker).';b.disabled=true;return;}
-// mo lai trang dang nhap = khoa lai
-if(location.hash==='#khoa')put(null);
+function say(t,c){m.style.color=c||'#c00000';m.textContent=t;}
+document.getElementById('show').onchange=function(){document.getElementById('p').type=this.checked?'text':'password';};
+var copy=document.getElementById('copy');
+copy.onclick=function(){var u=location.origin+location.pathname;if(navigator.clipboard)navigator.clipboard.writeText(u).then(function(){copy.textContent='Đã sao chép';});else prompt('Sao chép địa chỉ:',u);};
+var trongApp=/Zalo|FBAN|FBAV|FB_IAB|Instagram|Line\/|MicroMessenger|TikTok/i.test(navigator.userAgent);
+if(trongApp||!window.isSecureContext||!window.crypto||!crypto.subtle||!navigator.serviceWorker||!window.indexedDB){
+ say(trongApp?'Bạn đang mở trong trình duyệt của ứng dụng (Zalo, Facebook…). Hãy sao chép địa chỉ rồi mở bằng Safari (iPhone) hoặc Chrome (Android).':'Trình duyệt này không mở được. Hãy dùng Safari (iPhone) hoặc Chrome (Android), tab thường, không dùng chế độ ẩn danh.');
+ b.disabled=true;copy.style.display='block';return;}
+if(location.hash==='#khoa'){put(null).catch(function(){});say('Phiên đã đóng hoặc trang chưa tải được. Nhập lại mật khẩu; nếu vẫn quay về đây, hãy tải lại trang.','#555');}
+function derive(text){
+ return crypto.subtle.importKey('raw',new TextEncoder().encode(text),'PBKDF2',false,['deriveKey']).then(function(k){
+  return crypto.subtle.deriveKey({name:'PBKDF2',salt:b64(SALT),iterations:ITER,hash:'SHA-256'},k,{name:'AES-CBC',length:256},false,['decrypt']);});
+}
+function thu(text,buf){
+ return derive(text).then(function(k){var u=new Uint8Array(buf);
+  return crypto.subtle.decrypt({name:'AES-CBC',iv:u.slice(0,16)},k,u.slice(16)).then(function(p){var g=new Uint8Array(p);return g[0]===31&&g[1]===139?k:null;},function(){return null;});});
+}
 f.addEventListener('submit',function(e){
- e.preventDefault();b.disabled=true;m.style.color='#555';m.textContent='Đang kiểm tra…';
- var pw=new TextEncoder().encode(document.getElementById('p').value),key;
- crypto.subtle.importKey('raw',pw,'PBKDF2',false,['deriveKey']).then(function(k){
-  return crypto.subtle.deriveKey({name:'PBKDF2',salt:b64(SALT),iterations:ITER,hash:'SHA-256'},k,{name:'AES-CBC',length:256},false,['decrypt']);
- }).then(function(k){key=k;return fetch('d/m.bin',{cache:'no-store'});}).then(function(r){return r.arrayBuffer();}).then(function(buf){
-  var u=new Uint8Array(buf);return crypto.subtle.decrypt({name:'AES-CBC',iv:u.slice(0,16)},key,u.slice(16));
- }).then(function(plain){
-  var g=new Uint8Array(plain);if(g[0]!==31||g[1]!==139)throw new Error('sai');
-  return put({key:key,exp:Date.now()+30*24*3600*1000});
- }).then(function(){
-  return navigator.serviceWorker.register('sw.js').then(function(){return navigator.serviceWorker.ready;});
- }).then(function(){
-  if(navigator.serviceWorker.controller)return;
-  return new Promise(function(ok){navigator.serviceWorker.addEventListener('controllerchange',ok,{once:true});setTimeout(ok,4000);});
- }).then(function(){location.href='app/a/b/index.html';}).catch(function(){
-  b.disabled=false;m.style.color='#c00000';m.textContent='Mật khẩu không đúng.';});
+ e.preventDefault();b.disabled=true;say('Đang kiểm tra…','#555');
+ var raw=document.getElementById('p').value,alt=raw.trim().toLowerCase().replace(/[\s–—]+/g,'-'),buf;
+ fetch('d/m.bin',{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('không tải được dữ liệu ('+r.status+')');return r.arrayBuffer();}).then(function(x){
+  buf=x;return thu(raw,buf);
+ }).then(function(k){return k||(alt!==raw?thu(alt,buf):null);}).then(function(k){
+  if(!k){b.disabled=false;say('Mật khẩu không đúng.');return;}
+  say('Đúng mật khẩu, đang mở…','#107c41');
+  return put({key:k,exp:Date.now()+30*24*3600*1000}).then(function(){
+   return navigator.serviceWorker.register('sw.js').then(function(){return navigator.serviceWorker.ready;});
+  }).then(function(){
+   if(navigator.serviceWorker.controller)return;
+   return new Promise(function(ok){navigator.serviceWorker.addEventListener('controllerchange',ok,{once:true});setTimeout(ok,4000);});
+  }).then(function(){location.href='app/a/b/index.html';});
+ }).catch(function(err){b.disabled=false;say('Lỗi trên máy này: '+(err&&(err.message||err.name)||err));});
 });
 })();
 </script>
