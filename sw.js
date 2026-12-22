@@ -1,5 +1,5 @@
 // Giai ma noi dung ngay trong trinh duyet: moi file trong app/ lay tu d/<ma>.bin (AES-256-CBC + gzip)
-var TYPES={html:'text/html; charset=utf-8',js:'text/javascript; charset=utf-8',pdf:'application/pdf'};
+var TYPES={html:'text/html; charset=utf-8',js:'text/javascript; charset=utf-8',pdf:'application/pdf',webp:'image/webp',png:'image/png'};
 var manifest=null,manifestKey=null;
 self.addEventListener('install',function(){self.skipWaiting();});
 self.addEventListener('activate',function(e){e.waitUntil(self.clients.claim());});
@@ -8,9 +8,21 @@ function getKey(){return db().then(function(d){return new Promise(function(ok,no
  if(!v||!v.raw||v.exp<=Date.now())return null;
  return crypto.subtle.importKey('raw',v.raw,{name:'AES-CBC'},false,['decrypt']);});}
 function why(e){return (e&&((e.name||'')+' '+(e.message||'')))||String(e);}
-function loadManifest(key){return (manifest&&manifestKey)?Promise.resolve(manifest):open('m',key).then(function(b){manifest=JSON.parse(new TextDecoder().decode(b));manifestKey=1;return manifest;});}
+function loadManifest(key){return (manifest&&manifestKey)?Promise.resolve(manifest):open('m',key).then(function(b){manifest=JSON.parse(new TextDecoder().decode(b));manifestKey=1;prune(manifest);return manifest;});}
+// Tai file ma hoa: ten file = ma bam noi dung (khong doi) -> luu trong bo nho trinh duyet, lan sau khong tai lai. 'm' (muc luc) luon tai moi.
+function fetchBin(id){
+ var u=new URL('d/'+id+'.bin',self.registration.scope);
+ if(id==='m'||typeof caches==='undefined')return fetch(u,{cache:'no-cache'}).then(function(r){if(!r.ok)throw new Error('404');return r.arrayBuffer();});
+ return caches.open('bin1').then(function(c){return c.match(u).then(function(hit){
+  if(hit)return hit.arrayBuffer();
+  return fetch(u).then(function(r){if(!r.ok)throw new Error('404');var cp=r.clone();return r.arrayBuffer().then(function(b){c.put(u,cp).catch(function(){});return b;});});
+ });}).catch(function(){return fetch(u).then(function(r){if(!r.ok)throw new Error('404');return r.arrayBuffer();});});
+}
+// don cac file cu khong con trong muc luc
+function prune(m){if(typeof caches==='undefined')return;var keep={};Object.keys(m).forEach(function(k){keep[new URL('d/'+m[k]+'.bin',self.registration.scope).href]=1;});
+ caches.open('bin1').then(function(c){return c.keys().then(function(ks){ks.forEach(function(k){if(!keep[k.url])c.delete(k);});});}).catch(function(){});}
 function open(id,key){
- return fetch(new URL('d/'+id+'.bin',self.registration.scope),{cache:'no-cache'}).then(function(r){if(!r.ok)throw new Error('404');return r.arrayBuffer();}).then(function(buf){
+ return fetchBin(id).then(function(buf){
   var u=new Uint8Array(buf);return crypto.subtle.decrypt({name:'AES-CBC',iv:u.slice(0,16)},key,u.slice(16));
  }).then(function(plain){
   if(typeof DecompressionStream==='undefined')return gunzip(new Uint8Array(plain)).buffer;
